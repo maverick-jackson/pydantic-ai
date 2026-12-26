@@ -50,6 +50,8 @@ Since agents are stateless and designed to be global, you do not need to include
 
 You'll generally want to pass [`ctx.usage`][pydantic_ai.tools.RunContext.usage] to the [`usage`][pydantic_ai.agent.AbstractAgent.run] keyword argument of the delegate agent run so usage within that run counts towards the total usage of the parent agent run. Pass [`ctx.usage_limits`][pydantic_ai.tools.RunContext.usage_limits] to `usage_limits` as well to hold the delegate to the parent's limits. A shared [`tool_calls_limit`][pydantic_ai.usage.UsageLimits.tool_calls_limit] then counts the delegating tool call and the calls of delegates running in parallel while they're still in flight, so the runs together stay within it. A shared [`request_limit`][pydantic_ai.usage.UsageLimits.request_limit] counts the requests of delegates running in parallel while they're still in flight in the same way, so a delegate whose request would pass the limit raises [`UsageLimitExceeded`][pydantic_ai.exceptions.UsageLimitExceeded] before sending it.
 
+The delegate does not inherit `usage`, `usage_limits` or `deps`. A delegate run you do not pass them to starts with its own usage, the default limits and no dependencies.
+
 [Cancellation](agent.md#cancellation-and-sub-agents) is run-scoped: a delegate agent cancelling itself surfaces to the parent as a failed tool return rather than cancelling the parent, and a shared [`CancellationToken`][pydantic_ai.CancellationToken] cancels a whole tree of runs at once.
 
 !!! note "Multiple models"
@@ -76,8 +78,9 @@ async def joke_factory(ctx: RunContext, count: int) -> list[str]:
     r = await joke_generation_agent.run(  # (4)!
         f'Please generate {count} jokes.',
         usage=ctx.usage,  # (5)!
+        usage_limits=ctx.usage_limits,  # (6)!
     )
-    return r.output  # (6)!
+    return r.output  # (7)!
 
 
 result = joke_selection_agent.run_sync(
@@ -103,7 +106,8 @@ RunUsage(
 3. The "delegate" agent, which is called from within a tool of the parent agent.
 4. Call the delegate agent from within a tool of the parent agent.
 5. Pass the usage from the parent agent to the delegate agent so the final [`result.usage`][pydantic_ai.agent.AgentRunResult.usage] includes the usage from both agents.
-6. Since the function returns `#!python list[str]`, and the `output_type` of `joke_generation_agent` is also `#!python list[str]`, we can simply return `#!python r.output` from the tool.
+6. Pass the parent's limits as well. Sharing `usage` alone doesn't apply them to the delegate: it would run under the default [`UsageLimits`][pydantic_ai.usage.UsageLimits], which stop at 50 requests and do not limit tokens. The parent would check its own limits again only after the tool returned.
+7. Since the function returns `#!python list[str]`, and the `output_type` of `joke_generation_agent` is also `#!python list[str]`, we can simply return `#!python r.output` from the tool.
 
 _(This example is complete, it can be run "as is")_
 
@@ -175,6 +179,7 @@ async def joke_factory(ctx: RunContext[ClientAndKey], count: int) -> list[str]:
         f'Please generate {count} jokes.',
         deps=ctx.deps,  # (3)!
         usage=ctx.usage,
+        usage_limits=ctx.usage_limits,
     )
     return r.output
 
